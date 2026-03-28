@@ -1,0 +1,5 @@
+.gradle/
+build/
+out/
+run/
+PrismLauncher-Windows-MinGW-w64-Portable-10.0.5/
