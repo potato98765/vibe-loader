@@ -15,25 +15,47 @@ public final class PrismMinecraftLauncher {
 
     public static void main(String[] args) {
         try {
-            Path workspaceRoot = Path.of(System.getProperty("vibeloader.workspaceRoot", System.getProperty("user.dir")));
-            String instanceName = System.getProperty("vibeloader.instance", DEFAULT_INSTANCE);
+            LaunchRequest launchRequest = resolveLaunchRequest(args);
+            ConsoleLog.info("Launching Minecraft " + launchRequest.versionName() + " through Vibe Loader.");
 
-            PrismInstallation prism = PrismInstallation.locate(workspaceRoot, instanceName);
-            PrismAccount account = new PrismAccountReader().readActiveAccount(prism.accountsFile());
-
-            ConsoleLog.info("Prism instance located at " + prism.instanceDirectory());
-            ConsoleLog.info("Using Prism account " + account.playerName());
-            ConsoleLog.info("Launching Minecraft " + instanceName + " through Vibe Loader.");
-
-            try (VibeLoader vibeLoader = new VibeLoader(prism.gameDirectory())) {
+            try (VibeLoader vibeLoader = new VibeLoader(launchRequest.gameDirectory())) {
                 vibeLoader.initialize();
                 vibeLoader.attachMinecraftMonitor();
-                invokeMinecraftMain(buildMinecraftArguments(instanceName, prism, account));
+                invokeMinecraftMain(launchRequest.minecraftArguments());
             }
         } catch (Exception exception) {
-            ConsoleLog.error("Prism-backed Minecraft launch failed.", exception);
+            ConsoleLog.error("Vibe Loader launch failed.", exception);
             System.exit(1);
         }
+    }
+
+    private static LaunchRequest resolveLaunchRequest(String[] args) throws Exception {
+        String gameDirectory = findOptionValue(args, "--gameDir");
+        if (gameDirectory != null) {
+            Path resolvedGameDirectory = Path.of(gameDirectory).toAbsolutePath().normalize();
+            String versionName = findOptionValue(args, "--version");
+            if (versionName == null || versionName.isBlank()) {
+                versionName = DEFAULT_INSTANCE;
+            }
+
+            ConsoleLog.info("Using launcher-supplied game directory " + resolvedGameDirectory);
+            return new LaunchRequest(resolvedGameDirectory, versionName, args.clone());
+        }
+
+        Path workspaceRoot = Path.of(System.getProperty("vibeloader.workspaceRoot", System.getProperty("user.dir")));
+        String instanceName = System.getProperty("vibeloader.instance", DEFAULT_INSTANCE);
+
+        PrismInstallation prism = PrismInstallation.locate(workspaceRoot, instanceName);
+        PrismAccount account = new PrismAccountReader().readActiveAccount(prism.accountsFile());
+
+        ConsoleLog.info("Prism instance located at " + prism.instanceDirectory());
+        ConsoleLog.info("Using Prism account " + account.playerName());
+
+        return new LaunchRequest(
+                prism.gameDirectory(),
+                instanceName,
+                buildMinecraftArguments(instanceName, prism, account)
+        );
     }
 
     private static void invokeMinecraftMain(String[] arguments) throws Exception {
@@ -62,6 +84,16 @@ public final class PrismMinecraftLauncher {
         return arguments.toArray(String[]::new);
     }
 
+    private static String findOptionValue(String[] args, String key) {
+        for (int index = 0; index < args.length - 1; index++) {
+            if (key.equals(args[index])) {
+                return args[index + 1];
+            }
+        }
+
+        return null;
+    }
+
     private static void add(List<String> arguments, String key, String value) {
         arguments.add(key);
         arguments.add(value);
@@ -69,5 +101,12 @@ public final class PrismMinecraftLauncher {
 
     private static void add(List<String> arguments, String key) {
         arguments.add(key);
+    }
+
+    private record LaunchRequest(
+            Path gameDirectory,
+            String versionName,
+            String[] minecraftArguments
+    ) {
     }
 }

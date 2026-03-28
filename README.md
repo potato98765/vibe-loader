@@ -1,15 +1,24 @@
 # vibe-loader
 
-`vibe-loader` is the first bootstrap for a Minecraft mod loader aimed at Minecraft `26.1`, with Java `25` as the baseline runtime.
+`vibe-loader` is an early Minecraft mod loader targeting Minecraft `26.1` on Java `25`.
 
-The reason for targeting `26.1` is simple: the game is unobfuscated there, which makes the first loader iteration much easier to build and debug. The project now has two boot paths:
-
-- standalone loader bootstrap for quick local testing
-- Prism-backed Minecraft launch against the local `26.1` instance in this repo
+The choice of `26.1` is deliberate: the client is unobfuscated there, which makes loader development much easier while the bootstrap and content APIs are still taking shape.
 
 ## Current shape
 
-When launched through Prism, the loader initializes before Minecraft main, scans the instance `mods` folder, loads entrypoints that implement `VibeMod`, then fires hooks from the real client state:
+`vibe-loader` now has a real Prism install path instead of only a Gradle-driven launch path.
+
+Primary path:
+
+- build the loader
+- install it as a local Prism component
+- launch the `26.1` instance normally from Prism
+
+Dev fallback path:
+
+- run the loader directly from Gradle for fast iteration
+
+When the loader starts, it scans the instance `mods` folder, loads `VibeMod` entrypoints, runs content registration, then fires runtime hooks from the real client state:
 
 - `LoaderReadyEvent`
 - `GameStartingEvent`
@@ -17,27 +26,25 @@ When launched through Prism, the loader initializes before Minecraft main, scans
 - `GameTickEvent`
 - `GameStoppingEvent`
 
-The loader also prints explicit `[VibeLoader]` lines into the game console so you can see whether the hook bridge attached successfully.
+The loader also prints explicit `[VibeLoader]` lines into the game console so you can see whether bootstrap, content registration, and the client hook bridge all attached correctly.
 
-## Build and run
+## Install Into Prism
 
-```powershell
-.\gradlew.bat run
-```
-
-That standalone mode still uses:
-
-```text
-run/mods
-```
-
-To launch the local Prism `26.1` instance through the loader:
+Build and install the loader into the bundled Prism setup:
 
 ```powershell
-.\gradlew.bat runPrism26_1
+gradle installPrismVibeLoader26_1
 ```
 
-That launch path uses:
+That task does three things:
+
+- copies the loader jar into Prism's local `libraries` tree
+- writes a local Prism package at `meta/dev.vibeloader.vibe-loader`
+- patches the `26.1` instance `mmc-pack.json` to include `vibe-loader`
+
+After that, restart Prism if it was already open, then launch the `26.1` instance normally from Prism. No Gradle launch task is required for regular use anymore.
+
+The game directory for that instance is:
 
 ```text
 PrismLauncher-Windows-MinGW-w64-Portable-10.0.5/instances/26.1/minecraft
@@ -47,6 +54,26 @@ So mods belong in:
 
 ```text
 PrismLauncher-Windows-MinGW-w64-Portable-10.0.5/instances/26.1/minecraft/mods
+```
+
+## Dev Run
+
+For local iteration, the old direct launch path is still available:
+
+```powershell
+gradle runPrism26_1
+```
+
+There is also a standalone local bootstrap for non-Minecraft smoke testing:
+
+```powershell
+gradle run
+```
+
+That standalone mode still uses:
+
+```text
+run/mods
 ```
 
 ## Mod descriptor
@@ -63,29 +90,36 @@ description=Example Vibe Loader mod
 
 ## Mod entrypoint
 
-Mods implement `dev.vibeloader.api.VibeMod` and register hooks in `onLoad`:
+Mods implement `dev.vibeloader.api.VibeMod`.
+
+Use `onRegisterContent(...)` for blocks and other built-in registry content.
+Use `onLoad(...)` for hooks and runtime behavior after content registration is sealed.
 
 ```java
 package example.mod;
 
 import dev.vibeloader.api.VibeContext;
 import dev.vibeloader.api.VibeMod;
+import dev.vibeloader.api.content.BlockSettings;
 
 public final class ExampleMod implements VibeMod {
     @Override
-    public void onLoad(VibeContext context) {
-        context.hooks().onLoaderReady(event ->
-                context.logger().log(System.Logger.Level.INFO, "Loaded mods: {0}", event.modIds()));
+    public void onRegisterContent(VibeContext context) {
+        context.content().registerSimpleBlock(
+                "example_block",
+                "EXAMPLE BLOCK",
+                BlockSettings.create().strength(1.5F, 6.0F)
+        );
+    }
 
+    @Override
+    public void onLoad(VibeContext context) {
         context.hooks().onGameStarted(event ->
                 context.logger().log(System.Logger.Level.INFO, "Minecraft finished loading"));
-
-        context.hooks().onGameTick(event ->
-                context.logger().log(System.Logger.Level.INFO, "Tick {0}", event.tick()));
     }
 }
 ```
 
-## Next step
+## Current gap
 
-The next useful milestone is replacing the polling bridge with targeted injection into exact `26.1` client methods, so hooks run on explicit Minecraft call sites instead of reflective monitoring.
+The loader can now register and use a real custom block through Prism, but block assets are still manual. If a mod does not provide models or textures yet, Minecraft will log missing-model warnings.

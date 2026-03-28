@@ -1,3 +1,9 @@
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+import java.io.File
+import java.security.MessageDigest
+import java.time.Instant
+
 plugins {
     application
 }
@@ -13,6 +19,19 @@ val prismLoggingConfig = prismRoot.file("assets/log_configs/client-1.21.2.xml")
 val prismInstanceRoot = prismRoot.dir("instances/26.1")
 val prismGameDir = prismInstanceRoot.dir("minecraft")
 val prismNativesDir = prismInstanceRoot.dir("natives")
+val prismMetaRoot = prismRoot.dir("meta")
+
+val vibeLoaderUid = "dev.vibeloader.vibe-loader"
+val vibeLoaderName = "Vibe Loader"
+val vibeLoaderReleaseTime = Instant.now().toString()
+val vibeLoaderLibraryName = "dev.vibeloader:vibe-loader:${project.version}"
+val vibeLoaderLibraryDir = prismRoot.dir("libraries/dev/vibeloader/vibe-loader/${project.version}")
+val vibeLoaderInstalledJar = vibeLoaderLibraryDir.file("vibe-loader-${project.version}.jar")
+val vibeLoaderMetaDir = prismMetaRoot.dir(vibeLoaderUid)
+val vibeLoaderVersionFile = vibeLoaderMetaDir.file("${project.version}.json")
+val vibeLoaderIndexFile = vibeLoaderMetaDir.file("index.json")
+val prismMetaIndexFile = prismMetaRoot.file("index.json")
+val prismPackFile = prismInstanceRoot.file("mmc-pack.json")
 
 dependencies {
     compileOnly(prismLibraries)
@@ -67,8 +86,125 @@ tasks.register<JavaExec>("runPrism26_1") {
     }
 }
 
+tasks.register("installPrismVibeLoader26_1") {
+    group = "application"
+    description = "Installs Vibe Loader as a local Prism component for the bundled 26.1 instance."
+    dependsOn(tasks.jar)
+
+    doLast {
+        val builtJar = tasks.jar.get().archiveFile.get().asFile
+        val installedJar = vibeLoaderInstalledJar.asFile
+        installedJar.parentFile.mkdirs()
+        builtJar.copyTo(installedJar, overwrite = true)
+
+        val versionJson = linkedMapOf<String, Any>(
+            "formatVersion" to 1,
+            "uid" to vibeLoaderUid,
+            "version" to project.version.toString(),
+            "name" to vibeLoaderName,
+            "releaseTime" to vibeLoaderReleaseTime,
+            "type" to "release",
+            "order" to 10,
+            "mainClass" to "dev.vibeloader.prism.PrismMinecraftLauncher",
+            "libraries" to listOf(
+                linkedMapOf(
+                    "name" to vibeLoaderLibraryName
+                )
+            ),
+            "requires" to listOf(
+                linkedMapOf(
+                    "uid" to "net.minecraft",
+                    "equals" to "26.1"
+                )
+            )
+        )
+        writeJson(vibeLoaderVersionFile.asFile, versionJson)
+
+        val packageIndex = linkedMapOf<String, Any>(
+            "formatVersion" to 1,
+            "uid" to vibeLoaderUid,
+            "name" to vibeLoaderName,
+            "versions" to listOf(
+                linkedMapOf(
+                    "version" to project.version.toString(),
+                    "recommended" to true,
+                    "releaseTime" to vibeLoaderReleaseTime,
+                    "type" to "release",
+                    "sha256" to sha256(vibeLoaderVersionFile.asFile),
+                    "requires" to listOf(
+                        linkedMapOf(
+                            "uid" to "net.minecraft",
+                            "equals" to "26.1"
+                        )
+                    )
+                )
+            )
+        )
+        writeJson(vibeLoaderIndexFile.asFile, packageIndex)
+
+        val prismMetaIndex = readJsonObject(prismMetaIndexFile.asFile)
+        val packages = jsonObjectList(prismMetaIndex.getValue("packages"))
+        upsertByUid(
+            packages,
+            linkedMapOf(
+                "name" to vibeLoaderName,
+                "sha256" to sha256(vibeLoaderIndexFile.asFile),
+                "uid" to vibeLoaderUid
+            )
+        )
+        packages.sortBy { it["uid"].toString() }
+        writeJson(prismMetaIndexFile.asFile, prismMetaIndex)
+
+        val prismPack = readJsonObject(prismPackFile.asFile)
+        val components = jsonObjectList(prismPack.getValue("components"))
+        upsertByUid(
+            components,
+            linkedMapOf(
+                "cachedName" to vibeLoaderName,
+                "cachedVersion" to project.version.toString(),
+                "uid" to vibeLoaderUid,
+                "version" to project.version.toString()
+            )
+        )
+        writeJson(prismPackFile.asFile, prismPack)
+
+        println("Installed $vibeLoaderName ${project.version} into Prism instance 26.1.")
+        println("Restart Prism if it is already open, then launch the 26.1 instance normally.")
+    }
+}
+
 tasks.jar {
     manifest {
         attributes["Main-Class"] = application.mainClass.get()
+    }
+}
+
+fun sha256(file: File): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    return digest.digest(file.readBytes()).joinToString(separator = "") { byte -> "%02x".format(byte) }
+}
+
+fun writeJson(file: File, value: Any) {
+    file.parentFile.mkdirs()
+    file.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(value)) + System.lineSeparator())
+}
+
+@Suppress("UNCHECKED_CAST")
+fun readJsonObject(file: File): MutableMap<String, Any?> {
+    return JsonSlurper().parse(file) as MutableMap<String, Any?>
+}
+
+@Suppress("UNCHECKED_CAST")
+fun jsonObjectList(value: Any?): MutableList<MutableMap<String, Any?>> {
+    return value as MutableList<MutableMap<String, Any?>>
+}
+
+fun upsertByUid(target: MutableList<MutableMap<String, Any?>>, entry: Map<String, Any>) {
+    val existing = target.firstOrNull { it["uid"] == entry["uid"] }
+    if (existing != null) {
+        existing.clear()
+        existing.putAll(entry)
+    } else {
+        target.add(entry.toMutableMap())
     }
 }
